@@ -4,7 +4,7 @@ import { CAPABILITIES, PHASE_ORDER, ROLES } from "../../../dsh-superagent-xlevel
 import { strToU8, zipSync } from "fflate";
 import { agentFiles, agentSystem, CAPACITIES, fullSelection, SKILLS, STRATEGIES, TOOLS, type AgentSelection } from "../../lib/agent-export";
 import { OLLAMA_SYSTEM } from "../../lib/ollama";
-import { providerChat, type AiProviderConfig } from "../../lib/ai-provider";
+import { providerChat, canUseProvider, portableProviderConfig, type AiProviderConfig } from "../../lib/ai-provider";
 
 export function AgentBuilder({ config }: { config: AiProviderConfig }) {
   const [kind, setKind] = useState<"full" | "custom">("full");
@@ -14,8 +14,8 @@ export function AgentBuilder({ config }: { config: AiProviderConfig }) {
   const [drafting, setDrafting] = useState(false);
   const [draftError, setDraftError] = useState<string | null>(null);
   const selection = kind === "full" ? fullSelection() : custom;
-  const files = useMemo(() => agentFiles(selection, draft ?? undefined, config), [selection, draft, config]);
-  const system = useMemo(() => agentSystem(selection, config), [selection, config]);
+  const files = useMemo(() => agentFiles(selection, draft ?? undefined, portableProviderConfig(config)), [selection, draft, config]);
+  const system = useMemo(() => agentSystem(selection, portableProviderConfig(config)), [selection, config]);
 
   async function copy(value: string, which: string) {
     await navigator.clipboard.writeText(value);
@@ -203,7 +203,7 @@ export function AgentBuilder({ config }: { config: AiProviderConfig }) {
             </button>
             <button
               type="button"
-              disabled={!config.model || (config.provider !== "ollama" && !config.apiKey) || drafting}
+              disabled={!canUseProvider(config) || drafting}
               onClick={() => {
                 setDrafting(true);
                 setDraftError(null);

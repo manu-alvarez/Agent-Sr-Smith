@@ -10,6 +10,8 @@ La generación determinista de un ZIP funciona sin conexión a un LLM. La edici�
 
 **Limitaciones de GitHub Pages:** es un alojamiento **estático**. No ejecuta las rutas de servidor `/api/ai` ni el proxy de Vite `/ollama-proxy`. Para llamadas a proveedores cloud cuya API no permita CORS, utiliza el servidor local (`npm run dev`) o un despliegue backend explícito; nunca pegues una API key en una Page pública si no estás seguro del destino de la petición. Para Ollama, el navegador debe poder acceder al endpoint configurado y su política CORS debe permitir el origen. La integración MCP y los embeddings se ejecutan **en el paquete descargado**, no en los servidores de GitHub Pages.
 
+**DeepSeek personal (opcional):** si ya tienes una sesión de acceso personal vinculada desde el mismo dominio, el selector de proveedor mostrará «DeepSeek 1214 · personal». Debes elegirlo antes de generar código o redactar el agente. La consulta se envía al proveedor dl.new a través de la pasarela autenticada, sin recurrir a otro LLM si falla. La sesión queda fuera de las exportaciones; el runtime descargado conserva la configuración local predeterminada de Ollama. El modo normal y los demás proveedores no cambian.
+
 ## Ejecutar la interfaz
 
 Desde la raíz, con Node.js y npm instalados:

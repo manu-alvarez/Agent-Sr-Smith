@@ -5,6 +5,8 @@ export interface AiProviderConfig {
   baseUrl: string;
   apiKey: string;
   model: string;
+  /** Ephemeral browser-only owner selection; never persist or export it. */
+  personalSession?: boolean;
 }
 
 export const PROVIDERS: Array<{ id: AiProviderId; label: string; baseUrl: string; keyRequired: boolean }> = [
@@ -18,6 +20,73 @@ export const PROVIDERS: Array<{ id: AiProviderId; label: string; baseUrl: string
 ];
 
 export const AI_PROVIDER_STORAGE_KEY = "sr-smith-ai-provider";
+export const PERSONAL_MODEL = "deepseek/deepseek-v4.1-flash-1214";
+export const PERSONAL_AI_SETUP = "https://manuelalvarez.dev/MSB/apps/personal-ai/";
+const PERSONAL_ORIGIN = "https://manuelalvarez.dev";
+const PERSONAL_BASE = "https://personal-ai-gateway.manuelalvarezdianez.workers.dev/v1";
+const PERSONAL_SESSION_KEY = "msb.personal.ai.session.v1";
+const PERSONAL_ERROR = "DeepSeek personal no está disponible. Comprueba tu conexión o renueva el acceso personal. No se ha recurrido a otra IA.";
+
+function getPersonalSession(): string {
+  try {
+    if (typeof location === "undefined" || location.origin !== PERSONAL_ORIGIN) return "";
+    return localStorage.getItem(PERSONAL_SESSION_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function hasPersonalSession(): boolean {
+  return Boolean(getPersonalSession());
+}
+
+export function personalProviderConfig(): AiProviderConfig {
+  return { provider: "openai-compatible", baseUrl: PERSONAL_BASE, model: PERSONAL_MODEL, apiKey: "", personalSession: true };
+}
+
+export function portableProviderConfig(config: AiProviderConfig): AiProviderConfig {
+  // A downloaded runtime cannot use a browser-origin session; keep Ollama local.
+  return config.personalSession ? defaultProviderConfig() : config;
+}
+
+export function canUseProvider(config: AiProviderConfig): boolean {
+  return Boolean(config.model && (config.personalSession ? hasPersonalSession() : config.provider === "ollama" || config.apiKey));
+}
+
+export function providerLabel(config: AiProviderConfig): string {
+  return config.personalSession ? "DeepSeek personal" : PROVIDERS.find((item) => item.id === config.provider)?.label ?? config.provider;
+}
+
+async function validatePersonalSession(session: string, signal?: AbortSignal): Promise<void> {
+  if (!session) throw new Error(PERSONAL_ERROR);
+  const r = await fetch(PERSONAL_BASE + "/models", {
+    headers: { authorization: "Bearer " + session }, signal,
+    credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
+  });
+  const catalog = r.ok ? await r.json() as {data?: Array<{id?: string}>} : null;
+  if (!Array.isArray(catalog?.data) || !catalog.data.some((m) => m?.id === PERSONAL_MODEL) || getPersonalSession() !== session) {
+    throw new Error(PERSONAL_ERROR);
+  }
+}
+
+async function personalChat(system: string, user: string, signal: AbortSignal): Promise<string> {
+  const session = getPersonalSession();
+  try {
+    await validatePersonalSession(session, signal);
+    const response = await fetch(PERSONAL_BASE + "/chat/completions", {
+      method: "POST",
+      headers: { authorization: "Bearer " + session, "content-type": "application/json" },
+      body: JSON.stringify({ model: PERSONAL_MODEL, max_tokens: 16384, stream: false, messages: [{ role: "system", content: system }, { role: "user", content: user }] }),
+      signal, credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
+    });
+    if (!response.ok) throw new Error(PERSONAL_ERROR);
+    const answer = (await response.json() as {choices?: Array<{message?: {content?: string}}>}).choices?.[0]?.message?.content;
+    if (typeof answer !== "string" || !answer.trim()) throw new Error(PERSONAL_ERROR);
+    return answer.trim();
+  } catch {
+    throw new Error(PERSONAL_ERROR);
+  }
+}
 
 export function storedProviderConfig(): AiProviderConfig {
   const fallback = defaultProviderConfig();
@@ -66,6 +135,10 @@ async function providerFetch(config: AiProviderConfig, path: string, init?: Requ
   return fetch(endpoint(config.baseUrl, path), init);
 }
 export async function discoverProviderModels(config: AiProviderConfig, signal?: AbortSignal): Promise<string[]> {
+  if (config.personalSession) {
+    try { await validatePersonalSession(getPersonalSession(), signal); return [PERSONAL_MODEL]; }
+    catch (error) { if (signal?.aborted) throw error; throw new Error(PERSONAL_ERROR); }
+  }
   if (config.provider === "ollama") {
     const response = await providerFetch(config, "/api/tags", { signal });
     if (!response.ok) throw new Error("Ollama respondió " + response.status);
@@ -99,6 +172,7 @@ export async function providerChat(
   signal?: AbortSignal,
 ): Promise<string> {
   signal ??= AbortSignal.timeout(120_000);
+  if (config.personalSession) return personalChat(system, user, signal);
   if (!config.model.trim()) throw new Error("Selecciona un modelo.");
   if (config.provider !== "ollama" && !config.apiKey.trim()) throw new Error("Falta la API key del proveedor.");
   let url: string;

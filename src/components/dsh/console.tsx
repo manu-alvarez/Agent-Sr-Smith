@@ -4,7 +4,7 @@ import { buildMissionPackage } from "../../lib/mission-package";
 import { MatrixRain } from "./matrix-rain";
 import { AgentBuilder } from "./agent-builder";
 import { OllamaBar } from "./ollama-bar";
-import { PROVIDERS, storedProviderConfig, type AiProviderConfig } from "../../lib/ai-provider";
+import { providerLabel, portableProviderConfig, storedProviderConfig, type AiProviderConfig } from "../../lib/ai-provider";
 import { generateProjectFiles } from "../../lib/ai-scaffold";
 import { FRAMEWORKS, IDE_GROUPS, IDES, MOBILE_APPS, projectSlug, starterFiles, type FrameworkId, type IdeId, type MobileId } from "../../lib/project-starter";
 import { publicUrl } from "../../lib/public-url";
@@ -170,8 +170,8 @@ export function Console() {
         setModelNote(null);
         return;
       }
-      const providerLabel = PROVIDERS.find((item) => item.id === aiConfig.provider)?.label ?? aiConfig.provider;
-      setModelNote(`Generando archivos reales con ${providerLabel} · ${aiConfig.model}…`);
+      const displayProvider = providerLabel(aiConfig);
+      setModelNote(`Generando archivos reales con ${displayProvider} · ${aiConfig.model}…`);
       setGenerationPending(true);
       const base = starterFiles({
         name: projectName,
@@ -191,7 +191,7 @@ export function Console() {
         .then((generated) => {
           setGeneratedFiles(generated.files);
           setExpertNote(generated.summary);
-          setModelNote(`${Object.keys(generated.files).length} archivos generados por ${providerLabel}. Se incluirán en el ZIP.`);
+          setModelNote(`${Object.keys(generated.files).length} archivos generados por ${displayProvider}. Se incluirán en el ZIP.`);
         })
         .catch((caught: unknown) => {
           setModelNote(caught instanceof Error ? caught.message : "No se pudo generar el código. Se conservará el scaffolding base.");
@@ -446,6 +446,7 @@ export function Console() {
                       setPackaging(true);
                       setPackageNote(null);
                       try {
+                        const exportProvider = portableProviderConfig(aiConfig);
                         const packed = await buildMissionPackage({
                           objective,
                           profileId,
@@ -458,9 +459,9 @@ export function Console() {
         mobile: [],
                           expertNote: expertNote ?? undefined,
                           generatedFiles,
-                          aiProvider: aiConfig.provider,
-                          aiModel: aiConfig.model,
-                          aiBaseUrl: aiConfig.baseUrl,
+                          aiProvider: exportProvider.provider,
+                          aiModel: exportProvider.model,
+                          aiBaseUrl: exportProvider.baseUrl,
         surface: "computer",
                         });
                         const url = URL.createObjectURL(packed.blob);
