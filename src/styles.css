@@ -95,3 +95,5 @@
     animation: none;
   }
 }
+
+.msb-public-assist summary{cursor:pointer;font-weight:650;color:#79eb9d}.msb-public-assist p,.msb-public-assist label{display:block;color:#cad1c9;font-size:13px;margin:9px 0}.msb-public-assist textarea,.msb-public-assist pre{display:block;width:100%;padding:10px;border:1px solid #46534b;border-radius:8px;background:#0a100c;color:#e5ebe4;box-sizing:border-box}.msb-public-assist button{background:#1d3c2a;border:1px solid #568365;color:#e5ebe4;border-radius:8px;padding:10px 14px;margin:6px 0;font-size:13px}.msb-public-assist button:disabled{opacity:.5}.msb-public-assist [hidden]{display:none!important}

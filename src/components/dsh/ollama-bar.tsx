@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import {
   discoverProviderModels,
   AI_PROVIDER_STORAGE_KEY,
@@ -29,31 +29,20 @@ export function OllamaBar({
   }, []);
   const selected = PROVIDERS.find((item) => item.id === config.provider) ?? PROVIDERS[0]!;
 
-  const { provider, baseUrl, apiKey, model, personalSession } = config;
-  useEffect(() => {
-    const controller = new AbortController();
-    const snapshot: AiProviderConfig = { provider, baseUrl, apiKey, model, personalSession };
-    if (!personalSession && provider !== "ollama" && !apiKey.trim()) {
-      setModels([]);
-      setStatus("Introduce la API key para consultar los modelos. La clave solo permanece en esta sesión.");
-      return () => controller.abort();
-    }
-    setLoading(true);
-    discoverProviderModels(snapshot, controller.signal)
-      .then((found) => {
-        setModels(found);
-        const nextModel = found.includes(model) ? model : found[0] ?? "";
-        if (nextModel !== model) onConfig({ ...snapshot, model: nextModel });
-        setStatus(found.length ? found.length + " modelos disponibles." : "El proveedor respondió, pero no devolvió modelos.");
-      })
-      .catch((error: unknown) => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
-        setModels([]);
-        setStatus(error instanceof Error ? error.message : "No se pudo consultar el proveedor.");
-      })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [provider, baseUrl, apiKey, model, personalSession, onConfig]);
+  const { personalSession } = config;
+  const [checkedConfig,setCheckedConfig]=useState("");
+  const configStamp=`${config.provider}:${config.baseUrl}:${Boolean(config.personalSession)}`;
+  const latest=useRef(config);latest.current=config;
+  useEffect(()=>{setModels([]);setCheckedConfig("");setStatus("Pulsa Consultar modelos para comprobar disponibilidad, sin enviar un objetivo.");},[configStamp]);
+  async function checkModels(){
+    setLoading(true);setStatus("Comprobando catálogo, sin inferencia…");
+    try{const found=await discoverProviderModels(config,AbortSignal.timeout(15000));
+      const current=latest.current;if(current.provider!==config.provider||current.baseUrl!==config.baseUrl||current.personalSession!==config.personalSession)return;
+      setModels(found);setCheckedConfig(configStamp);
+      if(!found.includes(current.model))onConfig({...current,model:found[0]??"",freeConsent:false});
+      setStatus(found.length?`${found.length} modelos disponibles${config.provider==='openrouter'&&!personalSession?' con precios cero verificados':''}.`:"No hay modelos verificados.");
+    }catch(error){setModels([]);setStatus(error instanceof Error?error.message:"Proveedor no disponible.");}finally{setLoading(false);}
+  }
 
   function update(next: AiProviderConfig) {
     onConfig(next);
@@ -87,7 +76,7 @@ export function OllamaBar({
             }
             const provider = event.target.value as AiProviderConfig["provider"];
             const preset = PROVIDERS.find((item) => item.id === provider)!;
-            update({ provider, baseUrl: preset.baseUrl, apiKey: "", model: "" });
+            update({ provider, baseUrl: preset.baseUrl, apiKey: "", model: "", freeConsent:false });
             setModels([]);
           }}
           className="h-11 min-w-0 rounded-panel border border-line bg-bg px-3 text-sm text-fg outline-none focus:border-signal"
@@ -100,7 +89,7 @@ export function OllamaBar({
           list="sr-smith-models"
           value={config.model}
           readOnly={Boolean(personalSession)}
-          onChange={(event) => update({ ...config, model: event.target.value })}
+          onChange={(event) => update({ ...config, model: event.target.value, freeConsent:false })}
           placeholder={loading ? "Consultando modelos…" : "Selecciona o escribe un modelo"}
           className="h-11 min-w-0 rounded-panel border border-line bg-bg px-3 text-sm text-fg outline-none focus:border-signal"
         />
@@ -110,8 +99,8 @@ export function OllamaBar({
         <input
           aria-label="URL base del proveedor"
           value={config.baseUrl}
-          readOnly={Boolean(personalSession)}
-          onChange={(event) => update({ ...config, baseUrl: event.target.value })}
+          readOnly={Boolean(personalSession)||config.provider==="openrouter"}
+          onChange={(event) => update({ ...config, baseUrl: event.target.value, model:"", freeConsent:false })}
           placeholder="URL base del proveedor"
           className="h-11 min-w-0 rounded-panel border border-line bg-bg px-3 font-mono text-xs text-fg outline-none focus:border-signal sm:col-span-2"
         />
@@ -121,16 +110,18 @@ export function OllamaBar({
             type="password"
             autoComplete="off"
             value={config.apiKey}
-            onChange={(event) => onConfig({ ...config, apiKey: event.target.value })}
+            onChange={(event) => onConfig({ ...config, apiKey: event.target.value, freeConsent:false })}
             placeholder="API key (solo memoria de esta sesión)"
             className="h-11 min-w-0 rounded-panel border border-line bg-bg px-3 font-mono text-xs text-fg outline-none focus:border-signal sm:col-span-2"
           />
         )}
       </div>
+      <button type="button" onClick={()=>void checkModels()} disabled={loading} className="mt-3 rounded-panel border border-line px-3 py-2 text-sm text-signal disabled:opacity-50">{loading?'Consultando…':'Consultar modelos'}</button>
+      {config.provider==='openrouter'&&!personalSession&&<label className="mt-3 flex gap-2 text-xs text-muted"><input type="checkbox" checked={Boolean(config.freeConsent)} disabled={checkedConfig!==configStamp||!models.includes(config.model)||!config.apiKey.trim()} onChange={event=>onConfig({...config,freeConsent:event.target.checked})}/>Acepto enviar el objetivo a OpenRouter con mi clave de sesión, exclusivamente a modelos de coste cero verificado. No incluyas datos privados.</label>}
       {personalSession && <p className="mt-2 text-sm leading-relaxed text-signal">Las solicitudes de generación que elijas se enviarán a dl.new con tu cuota personal. El ZIP mantiene su configuración local: no incluye tu sesión ni la pasarela.{" "}<a href={PERSONAL_AI_SETUP} target="_blank" rel="noopener noreferrer" className="underline">Gestionar acceso</a>.</p>}
-      <p className="mt-2 text-sm text-muted">{status}</p>
+      <p role="status" className="mt-2 text-sm text-muted">{status}</p>
       <p className="mt-1 text-xs text-muted">
-        OpenAI, OpenRouter y NVIDIA usan API compatible. Claude y Gemini usan sus APIs nativas. Las APIs externas pueden generar cargos según el proveedor. Sr. Smith no añade créditos. Las claves permanecen en memoria de esta sesión y el proxy no las persiste. Los endpoints personalizados pueden requerir CORS. En despliegues sin proxy, permite el origen exacto de Sr. Smith en OLLAMA_ORIGINS y reinicia Ollama; evita * salvo pruebas.
+        El modo público admite Ollama en tu dispositivo u OpenRouter Free con clave propia en memoria. No hay fallback de pago. Si Ollama no responde, verifica que esté en marcha y que OLLAMA_ORIGINS permita el origen exacto.
       </p>
     </section>
   );

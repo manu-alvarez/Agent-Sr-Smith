@@ -74,3 +74,16 @@ test("un proveedor habitual conserva su ruta", async () => {
   assert.equal(calls.length, 1);
   assert.equal(calls[0].url,"http://localhost:11434/api/chat");
 });
+
+const freeConfig={provider:'openrouter' as const,baseUrl:'https://malicious.invalid',apiKey:'own-key',model:'free/model',freeConsent:true};
+test('precio cero y consentimiento explícito; envío directo al proveedor oficial',async()=>{
+  mock([{status:200,body:{data:[{id:'free/model',pricing:{prompt:'0',completion:'0',request:'0'}},{id:'paid/model',pricing:{prompt:'0.01',completion:'0'}}]}},{status:200,body:{choices:[{message:{content:'Asesoría de prueba'}}]}}]);
+  assert.equal(await providerChat(freeConfig,'sistema','objetivo'),'Asesoría de prueba');
+  assert.equal(calls.length,2);assert.equal(calls[0].url,'https://openrouter.ai/api/v1/models');assert.equal(calls[1].url,'https://openrouter.ai/api/v1/chat/completions');
+  assert.equal(new Headers(calls[1].options?.headers).get('authorization'),'Bearer own-key');
+  assert.equal(calls[1].options?.redirect,'error');
+});
+test('modelo obsoleto o sin precio cero no transmite objetivo; sin consentimiento ni proveedor arbitrario tampoco',async()=>{
+  mock([{status:200,body:{data:[{id:'free/model',pricing:{prompt:'0',completion:'0.01'}}]}}]);await assert.rejects(providerChat(freeConfig,'sistema','objetivo'),/precio cero/);assert.equal(calls.length,1);
+  mock([]);await assert.rejects(providerChat({...freeConfig,freeConsent:false},'sistema','objetivo'),/Confirma/);await assert.rejects(providerChat({...freeConfig,provider:'openai'},'sistema','objetivo'),/no habilitado/);assert.equal(calls.length,0);
+});

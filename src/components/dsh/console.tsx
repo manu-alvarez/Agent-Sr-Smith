@@ -3,8 +3,9 @@ import { Boxes, Download, FileJson, GitBranch, Play, ScrollText, Shield, Users }
 import { buildMissionPackage } from "../../lib/mission-package";
 import { MatrixRain } from "./matrix-rain";
 import { AgentBuilder } from "./agent-builder";
+import { PublicGuide } from "./public-guide";
 import { OllamaBar } from "./ollama-bar";
-import { providerLabel, portableProviderConfig, storedProviderConfig, type AiProviderConfig } from "../../lib/ai-provider";
+import { providerLabel, canUseProvider, portableProviderConfig, storedProviderConfig, type AiProviderConfig } from "../../lib/ai-provider";
 import { generateProjectFiles } from "../../lib/ai-scaffold";
 import { FRAMEWORKS, IDE_GROUPS, IDES, MOBILE_APPS, projectSlug, starterFiles, type FrameworkId, type IdeId, type MobileId } from "../../lib/project-starter";
 import { publicUrl } from "../../lib/public-url";
@@ -166,8 +167,8 @@ export function Console() {
         setModelNote(aiConfig.model ? "La exportación móvil usa su paquete de instrucciones; la generación de código fuente se realiza en ordenador." : null);
         return;
       }
-      if (!aiConfig.model) {
-        setModelNote(null);
+      if (!canUseProvider(aiConfig)) {
+        setModelNote(aiConfig.model ? "Proveedor no confirmado: se conservará el scaffolding local, sin enviar el objetivo." : null);
         return;
       }
       const displayProvider = providerLabel(aiConfig);
@@ -513,6 +514,7 @@ export function Console() {
         </div>
         <div className="mt-4">
           <OllamaBar config={aiConfig} onConfig={setAiConfig} />
+          <PublicGuide objective={objective}/>
         </div>
         {details && scene !== "agent" && (
           <div className="mt-4 max-h-80 overflow-auto rounded-panel border border-line bg-black/50 p-3">

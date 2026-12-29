@@ -7,17 +7,26 @@ export interface AiProviderConfig {
   model: string;
   /** Ephemeral browser-only owner selection; never persist or export it. */
   personalSession?: boolean;
+  /** Explicit zero-price BYOK consent; never persisted. */
+  freeConsent?: boolean;
 }
 
 export const PROVIDERS: Array<{ id: AiProviderId; label: string; baseUrl: string; keyRequired: boolean }> = [
   { id: "ollama", label: "Ollama local", baseUrl: "http://localhost:11434", keyRequired: false },
-  { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1", keyRequired: true },
-  { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1", keyRequired: true },
-  { id: "nvidia", label: "NVIDIA NIM", baseUrl: "https://integrate.api.nvidia.com/v1", keyRequired: true },
-  { id: "anthropic", label: "Anthropic Claude", baseUrl: "https://api.anthropic.com/v1", keyRequired: true },
-  { id: "google", label: "Google Gemini", baseUrl: "https://generativelanguage.googleapis.com/v1beta", keyRequired: true },
-  { id: "openai-compatible", label: "OpenAI compatible", baseUrl: "", keyRequired: true },
+  { id: "openrouter", label: "OpenRouter Free (clave propia)", baseUrl: "https://openrouter.ai/api/v1", keyRequired: true },
 ];
+const OPENROUTER_BASE="https://openrouter.ai/api/v1";
+const directOptions={credentials:"omit",redirect:"error",cache:"no-store",referrerPolicy:"no-referrer"} as const;
+export function zeroPriceModel(item:{id?:unknown;pricing?:Record<string,unknown>}):item is {id:string;pricing:Record<string,unknown>}{
+ const p=item.pricing;return typeof item.id==='string' && Boolean(p) && p?.prompt!=null && p?.completion!=null && Object.values(p!).every(v=>(typeof v==='string'&&v.trim()!==''||typeof v==='number')&&Number.isFinite(Number(v))&&Number(v)===0);
+}
+async function freeCatalog(signal?:AbortSignal):Promise<string[]>{
+ const response=await fetch(OPENROUTER_BASE+'/models',{...directOptions,signal});if(!response.ok)throw Error('No se pudo verificar el catálogo gratuito de OpenRouter.');
+ const body=await response.json() as {data?:Array<{id?:unknown;pricing?:Record<string,unknown>}>};return (body.data??[]).filter(zeroPriceModel).map(m=>m.id);
+}
+function fixedLocal(base:string):string{
+ const url=new URL(base);if(url.username||url.password||url.search||url.hash||url.pathname!=='/'||!['localhost','127.0.0.1','[::1]'].includes(url.hostname)||!['http:','https:'].includes(url.protocol))throw Error('Ollama solo admite una URL de loopback de tu dispositivo.');return url.origin;
+}
 
 export const AI_PROVIDER_STORAGE_KEY = "sr-smith-ai-provider";
 export const PERSONAL_MODEL = "deepseek/deepseek-v4.1-flash-1214";
@@ -46,11 +55,11 @@ export function personalProviderConfig(): AiProviderConfig {
 
 export function portableProviderConfig(config: AiProviderConfig): AiProviderConfig {
   // A downloaded runtime cannot use a browser-origin session; keep Ollama local.
-  return config.personalSession ? defaultProviderConfig() : config;
+  return config.personalSession ? defaultProviderConfig() : {...config,apiKey:"",freeConsent:false};
 }
 
 export function canUseProvider(config: AiProviderConfig): boolean {
-  return Boolean(config.model && (config.personalSession ? hasPersonalSession() : config.provider === "ollama" || config.apiKey));
+  return Boolean(config.model && (config.personalSession ? hasPersonalSession() : config.provider === "ollama" || (config.provider==="openrouter"&&config.freeConsent===true&&config.apiKey)) );
 }
 
 export function providerLabel(config: AiProviderConfig): string {
@@ -103,66 +112,16 @@ export function defaultProviderConfig(): AiProviderConfig {
   return { provider: "ollama", baseUrl: "http://localhost:11434", apiKey: "", model: "" };
 }
 
-function endpoint(baseUrl: string, path: string): string {
-  const base = baseUrl.trim().replace(/\/+$/, "");
-  if (!/^https?:\/\//i.test(base)) throw new Error("La URL del proveedor debe comenzar por http:// o https://");
-  return base + path;
-}
-
-function headers(config: AiProviderConfig): HeadersInit {
-  if (config.provider === "anthropic") {
-    return { "content-type": "application/json", "x-api-key": config.apiKey, "anthropic-version": "2023-06-01" };
-  }
-  if (config.provider === "google") return { "content-type": "application/json" };
-  return {
-    "content-type": "application/json",
-    ...(config.apiKey ? { authorization: "Bearer " + config.apiKey } : {}),
-  };
-}
-
-async function providerFetch(config: AiProviderConfig, path: string, init?: RequestInit): Promise<Response> {
-  if (config.provider === "ollama" && typeof window !== "undefined") {
-    try {
-      const proxied = await fetch("/ollama-proxy" + path, {
-        ...init,
-        headers: { ...(init?.headers as Record<string, string> | undefined), "x-smith-ollama-host": config.baseUrl },
-      });
-      if (proxied.status !== 404 && (proxied.headers.get("content-type") ?? "").includes("json")) return proxied;
-    } catch {
-      // Production and non-proxy environments fall back to direct browser access.
-    }
-  }
-  return fetch(endpoint(config.baseUrl, path), init);
-}
 export async function discoverProviderModels(config: AiProviderConfig, signal?: AbortSignal): Promise<string[]> {
   if (config.personalSession) {
     try { await validatePersonalSession(getPersonalSession(), signal); return [PERSONAL_MODEL]; }
     catch (error) { if (signal?.aborted) throw error; throw new Error(PERSONAL_ERROR); }
   }
-  if (config.provider === "ollama") {
-    const response = await providerFetch(config, "/api/tags", { signal });
-    if (!response.ok) throw new Error("Ollama respondió " + response.status);
-    const body = await response.json() as { models?: Array<{ name?: string }> };
-    return (body.models ?? []).flatMap((item) => typeof item.name === "string" ? [item.name] : []);
+  if(config.provider==='ollama'){
+    try{const response=await fetch(fixedLocal(config.baseUrl)+'/api/tags',{...directOptions,signal});if(!response.ok)throw Error('Ollama devolvió HTTP '+response.status);const body=await response.json() as {models?:Array<{name?:string}>};return(body.models??[]).flatMap(m=>typeof m.name==='string'?[m.name]:[]);}catch(e){if(signal?.aborted)throw e;throw Error('Ollama local no disponible. Inícialo en tu dispositivo y autoriza el origen exacto en OLLAMA_ORIGINS.');}
   }
-  if (!config.apiKey.trim()) throw new Error("Introduce la API key para consultar los modelos.");
-  let url: string;
-  if (config.provider === "google") url = endpoint(config.baseUrl, "/models?key=" + encodeURIComponent(config.apiKey));
-  else url = endpoint(config.baseUrl, "/models");
-  let response: Response;
-  if (config.provider !== "openai-compatible") {
-    response = await fetch("/api/ai", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: config.provider, action: "models", apiKey: config.apiKey }), signal });
-    if (!(response.headers.get("content-type") ?? "").includes("json")) response = await fetch(url, { headers: headers(config), signal });
-  } else {
-    response = await fetch(url, { headers: headers(config), signal });
-  }
-  if (!response.ok) throw new Error("El proveedor respondió " + response.status + " al consultar modelos.");
-  const body = await response.json() as { data?: Array<{ id?: string }>; models?: Array<{ name?: string; supportedGenerationMethods?: string[] }> };
-  if (config.provider === "google") {
-    return (body.models ?? []).filter((item) => item.supportedGenerationMethods?.includes("generateContent"))
-      .flatMap((item) => typeof item.name === "string" ? [item.name.replace(/^models\//, "")] : []);
-  }
-  return (body.data ?? []).flatMap((item) => typeof item.id === "string" ? [item.id] : []);
+  if(config.provider!=='openrouter')throw Error('Proveedor no habilitado en modo público de coste cero.');
+  return freeCatalog(signal);
 }
 
 export async function providerChat(
@@ -173,52 +132,17 @@ export async function providerChat(
 ): Promise<string> {
   signal ??= AbortSignal.timeout(120_000);
   if (config.personalSession) return personalChat(system, user, signal);
-  if (!config.model.trim()) throw new Error("Selecciona un modelo.");
-  if (config.provider !== "ollama" && !config.apiKey.trim()) throw new Error("Falta la API key del proveedor.");
-  let url: string;
-  let body: unknown;
-  const requestHeaders: HeadersInit = headers(config);
-
-  if (config.provider === "ollama") {
-    url = endpoint(config.baseUrl, "/api/chat");
-    body = { model: config.model, stream: false, options: { num_predict: 16384 }, messages: [{ role: "system", content: system }, { role: "user", content: user }] };
-  } else if (config.provider === "anthropic") {
-    url = endpoint(config.baseUrl, "/messages");
-    body = { model: config.model, max_tokens: 8192, system, messages: [{ role: "user", content: user }] };
-  } else if (config.provider === "google") {
-    url = endpoint(config.baseUrl, "/models/" + encodeURIComponent(config.model) + ":generateContent?key=" + encodeURIComponent(config.apiKey));
-    body = { systemInstruction: { parts: [{ text: system }] }, contents: [{ role: "user", parts: [{ text: user }] }], generationConfig: { maxOutputTokens: 16384 } };
-  } else {
-    url = endpoint(config.baseUrl, "/chat/completions");
-    body = { model: config.model, max_tokens: 16384, stream: false, messages: [{ role: "system", content: system }, { role: "user", content: user }] };
-  }
-
-  let response: Response;
-  if (config.provider === "ollama") {
-    response = await providerFetch(config, "/api/chat", { method: "POST", headers: requestHeaders, body: JSON.stringify(body), signal });
-  } else if (config.provider !== "openai-compatible") {
-    response = await fetch("/api/ai", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ provider: config.provider, action: "chat", apiKey: config.apiKey, model: config.model, system, user }), signal });
-    if (!(response.headers.get("content-type") ?? "").includes("json")) response = await fetch(url, { method: "POST", headers: requestHeaders, body: JSON.stringify(body), signal });
-  } else {
-    response = await fetch(url, { method: "POST", headers: requestHeaders, body: JSON.stringify(body), signal });
-  }
-  if (!response.ok) {
-    const detail = await response.text().catch(() => "");
-    throw new Error(config.provider + " respondió HTTP " + response.status + (detail ? ": " + detail.slice(0, 240) : ""));
-  }
-  const result = await response.json() as {
-    message?: { content?: string };
-    choices?: Array<{ message?: { content?: string } }>;
-    content?: Array<{ type?: string; text?: string }>;
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
-  const answer = config.provider === "ollama"
-    ? result.message?.content
-    : config.provider === "anthropic"
-      ? result.content?.filter((part) => part.type === "text").map((part) => part.text ?? "").join("")
-      : config.provider === "google"
-        ? result.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("")
-        : result.choices?.[0]?.message?.content;
-  if (typeof answer !== "string" || !answer.trim()) throw new Error("El proveedor no devolvió contenido de texto.");
-  return answer.trim();
+  if(!config.model.trim())throw Error('Selecciona un modelo.');
+  let response:Response;
+  if(config.provider==='ollama'){
+    response=await fetch(fixedLocal(config.baseUrl)+'/api/chat',{...directOptions,method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({model:config.model,stream:false,options:{num_predict:16384},messages:[{role:'system',content:system},{role:'user',content:user}]}),signal});
+  }else if(config.provider==='openrouter'){
+    if(config.freeConsent!==true||!config.apiKey.trim())throw Error('Confirma el envío a OpenRouter Free con tu propia clave.');
+    const models=await freeCatalog(signal);if(!models.includes(config.model))throw Error('El modelo no tiene un precio cero verificado. No se realizará la consulta.');
+    response=await fetch(OPENROUTER_BASE+'/chat/completions',{...directOptions,method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+config.apiKey.trim()},body:JSON.stringify({model:config.model,max_tokens:8192,stream:false,messages:[{role:'system',content:system},{role:'user',content:user}]}),signal});
+  }else throw Error('Proveedor no habilitado en modo público de coste cero.');
+  if(!response.ok)throw Error('El proveedor devolvió HTTP '+response.status+'. No se usará otro proveedor.');
+  const result=await response.json() as {message?:{content?:string};choices?:Array<{message?:{content?:string}}>};
+  const answer=config.provider==='ollama'?result.message?.content:result.choices?.[0]?.message?.content;
+  if(typeof answer!=='string'||!answer.trim())throw Error('El proveedor no devolvió texto.');return answer.trim();
 }
